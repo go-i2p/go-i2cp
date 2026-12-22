@@ -1,6 +1,9 @@
 package go_i2cp
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 func initializeLeaseSetStream(c *Client, sessionId uint16) *Stream {
 	var nullbytes [256]byte
@@ -233,13 +236,21 @@ func (c *Client) writeLeaseSet2Header(session *Session, leaseSet *Stream, dest *
 	return nil
 }
 
+// routerNowSeconds returns the current time on the router's clock, in seconds since
+// epoch. router.date only holds the time at which the client connected.
+func (c *Client) routerNowSeconds() uint32 {
+	c.routerTimeMu.RLock()
+	defer c.routerTimeMu.RUnlock()
+	return uint32((time.Now().UnixMilli() + c.routerTimeDelta) / 1000)
+}
+
 // writeLeaseSet2Timestamps writes the published and expires timestamps to the stream.
 // Per LeaseSet2 format:
 //
 //	Published: 4 bytes, seconds since epoch
 //	Expires: 2 bytes, offset in seconds from published time
 func (c *Client) writeLeaseSet2Timestamps(leaseSet *Stream) error {
-	publishedSeconds := uint32(c.router.date / 1000) // Convert ms to seconds
+	publishedSeconds := c.routerNowSeconds()
 	leaseSet.WriteUint32(publishedSeconds)
 
 	// Expires is an offset in seconds from the published time
@@ -327,7 +338,7 @@ func (c *Client) writeLeaseSet2Leases(session *Session, leaseSet *Stream, leaseC
 			leaseSet.Write(nullGateway)
 			leaseSet.WriteUint32(uint32(i + 1))
 			// End date in seconds (not milliseconds) for Lease2 format
-			leaseEndDateSeconds := uint32(c.router.date/1000) + 300 // 5 minutes
+			leaseEndDateSeconds := c.routerNowSeconds() + 300 // 5 minutes
 			leaseSet.WriteUint32(leaseEndDateSeconds)
 		}
 	}

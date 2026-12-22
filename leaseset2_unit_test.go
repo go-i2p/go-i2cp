@@ -496,3 +496,26 @@ func TestLeaseSet2_GetterMethods(t *testing.T) {
 		t.Errorf("Expires() time conversion failed")
 	}
 }
+
+// TestLeaseSet2Timestamps_FollowClock verifies that a LeaseSet2 created long after
+// connecting is published with the current router time, not the connection time.
+func TestLeaseSet2Timestamps_FollowClock(t *testing.T) {
+	const skew = 20 * time.Second
+	client := NewClient(&ClientCallBacks{})
+	client.router.date = uint64(time.Now().Add(-time.Hour).UnixMilli())
+	client.routerTimeDelta = skew.Milliseconds()
+
+	stream := NewStream(make([]byte, 0, 6))
+	if err := client.writeLeaseSet2Timestamps(stream); err != nil {
+		t.Fatalf("writeLeaseSet2Timestamps failed: %v", err)
+	}
+	seconds, err := stream.ReadUint32()
+	if err != nil {
+		t.Fatalf("Failed to read published time: %v", err)
+	}
+
+	want := time.Now().Add(skew)
+	if diff := want.Sub(time.Unix(int64(seconds), 0)); diff < -2*time.Second || diff > 2*time.Second {
+		t.Errorf("published %v away from the router's time", diff)
+	}
+}

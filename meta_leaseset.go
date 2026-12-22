@@ -242,7 +242,7 @@ func (c *Client) buildMetaLeaseSetContent(session *Session, stream *Stream, dest
 	dest.WriteToMessage(stream)
 
 	// Write timestamps (same format as LeaseSet2Header)
-	publishedSeconds := uint32(c.router.date / 1000)
+	publishedSeconds := c.routerNowSeconds()
 	stream.WriteUint32(publishedSeconds)
 
 	// Expires is an offset in seconds from published time
