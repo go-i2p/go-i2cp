@@ -2,6 +2,7 @@ package go_i2cp
 
 import (
 	"bytes"
+	"encoding/binary"
 	"strings"
 	"testing"
 	"time"
@@ -506,7 +507,7 @@ func TestLeaseSet2Timestamps_FollowClock(t *testing.T) {
 	client.routerTimeDelta = skew.Milliseconds()
 
 	stream := NewStream(make([]byte, 0, 6))
-	if err := client.writeLeaseSet2Timestamps(stream); err != nil {
+	if err := client.writeLeaseSet2Timestamps(&Session{}, stream, 0); err != nil {
 		t.Fatalf("writeLeaseSet2Timestamps failed: %v", err)
 	}
 	seconds, err := stream.ReadUint32()
@@ -517,5 +518,48 @@ func TestLeaseSet2Timestamps_FollowClock(t *testing.T) {
 	want := time.Now().Add(skew)
 	if diff := want.Sub(time.Unix(int64(seconds), 0)); diff < -2*time.Second || diff > 2*time.Second {
 		t.Errorf("published %v away from the router's time", diff)
+	}
+}
+
+// TestLeaseSet2Timestamps_ExpireWithLastLease verifies that a LeaseSet2 expires when its
+// last lease does, so that senders look for a newer one in time.
+func TestLeaseSet2Timestamps_ExpireWithLastLease(t *testing.T) {
+	now := time.Now()
+	leaseEnding := func(in time.Duration) *Lease {
+		var l Lease
+		binary.BigEndian.PutUint64(l[36:44], uint64(now.Add(in).UnixMilli()))
+		return &l
+	}
+
+	tests := []struct {
+		name       string
+		leases     []*Lease
+		leaseCount int
+		want       int
+	}{
+		{"last lease", []*Lease{leaseEnding(2 * time.Minute), leaseEnding(7 * time.Minute), leaseEnding(4 * time.Minute)}, 3, 420},
+		{"only published leases", []*Lease{leaseEnding(2 * time.Minute), leaseEnding(7 * time.Minute)}, 1, 120},
+		{"ended leases", []*Lease{leaseEnding(-time.Minute)}, 1, 0},
+		{"too far ahead", []*Lease{leaseEnding(48 * time.Hour)}, 1, 65535},
+		{"no leases", nil, 2, defaultLeaseSet2Expires},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := NewClient(&ClientCallBacks{})
+			stream := NewStream(make([]byte, 0, 6))
+			if err := client.writeLeaseSet2Timestamps(&Session{leases: tt.leases}, stream, tt.leaseCount); err != nil {
+				t.Fatalf("writeLeaseSet2Timestamps failed: %v", err)
+			}
+			if _, err := stream.ReadUint32(); err != nil {
+				t.Fatalf("Failed to read published time: %v", err)
+			}
+			got, err := stream.ReadUint16()
+			if err != nil {
+				t.Fatalf("Failed to read expires offset: %v", err)
+			}
+			if diff := int(got) - tt.want; diff < -2 || diff > 2 {
+				t.Errorf("expires offset = %d, want about %d", got, tt.want)
+			}
+		})
 	}
 }

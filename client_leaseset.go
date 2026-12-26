@@ -1,9 +1,14 @@
 package go_i2cp
 
 import (
+	"encoding/binary"
 	"fmt"
+	"math"
 	"time"
 )
+
+// defaultLeaseSet2Expires is the LeaseSet2 lifetime in seconds when its leases are unknown.
+const defaultLeaseSet2Expires = 600
 
 func initializeLeaseSetStream(c *Client, sessionId uint16) *Stream {
 	var nullbytes [256]byte
@@ -173,7 +178,7 @@ func (c *Client) determineLeaseSetType(session *Session) uint8 {
 
 // buildLeaseSet2Content constructs the complete LeaseSet2 content including header, timestamps, flags, properties, encryption keys, leases, and blinding parameters.
 func (c *Client) buildLeaseSet2Content(session *Session, leaseSet *Stream, dest *Destination, leaseCount int) error {
-	if err := c.writeLeaseSet2HeaderAndTimestamps(session, leaseSet, dest); err != nil {
+	if err := c.writeLeaseSet2HeaderAndTimestamps(session, leaseSet, dest, leaseCount); err != nil {
 		return err
 	}
 
@@ -189,13 +194,13 @@ func (c *Client) buildLeaseSet2Content(session *Session, leaseSet *Stream, dest 
 }
 
 // writeLeaseSet2HeaderAndTimestamps writes the destination and timestamps to the LeaseSet stream.
-func (c *Client) writeLeaseSet2HeaderAndTimestamps(session *Session, leaseSet *Stream, dest *Destination) error {
+func (c *Client) writeLeaseSet2HeaderAndTimestamps(session *Session, leaseSet *Stream, dest *Destination, leaseCount int) error {
 	if err := c.writeLeaseSet2Header(session, leaseSet, dest); err != nil {
 		return err
 	}
 	Debug("LeaseSet2 after destination: %d bytes", leaseSet.Len())
 
-	if err := c.writeLeaseSet2Timestamps(leaseSet); err != nil {
+	if err := c.writeLeaseSet2Timestamps(session, leaseSet, leaseCount); err != nil {
 		return err
 	}
 	Debug("LeaseSet2 after timestamps: %d bytes", leaseSet.Len())
@@ -249,15 +254,31 @@ func (c *Client) routerNowSeconds() uint32 {
 //
 //	Published: 4 bytes, seconds since epoch
 //	Expires: 2 bytes, offset in seconds from published time
-func (c *Client) writeLeaseSet2Timestamps(leaseSet *Stream) error {
+func (c *Client) writeLeaseSet2Timestamps(session *Session, leaseSet *Stream, leaseCount int) error {
 	publishedSeconds := c.routerNowSeconds()
 	leaseSet.WriteUint32(publishedSeconds)
-
-	// Expires is an offset in seconds from the published time
-	// 600 seconds = 10 minutes lease validity
-	expiresOffset := uint16(600)
-	leaseSet.WriteUint16(expiresOffset)
+	leaseSet.WriteUint16(leaseSet2ExpiresOffset(session, publishedSeconds, leaseCount))
 	return nil
+}
+
+// leaseSet2ExpiresOffset returns the seconds from published until the last lease ends.
+// Senders do not look for a newer LeaseSet before this one expires, so it must not
+// outlive its leases.
+func leaseSet2ExpiresOffset(session *Session, published uint32, leaseCount int) uint16 {
+	session.mu.RLock()
+	defer session.mu.RUnlock()
+
+	if leaseCount == 0 || len(session.leases) < leaseCount {
+		return defaultLeaseSet2Expires
+	}
+	var last uint64
+	for _, l := range session.leases[:leaseCount] {
+		last = max(last, binary.BigEndian.Uint64(l[36:44])/1000)
+	}
+	if last <= uint64(published) {
+		return 0
+	}
+	return uint16(min(last-uint64(published), math.MaxUint16))
 }
 
 // writeLeaseSet2Flags writes the flags field to the stream, including blinding flags if enabled.
