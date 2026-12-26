@@ -3,6 +3,7 @@ package go_i2cp
 import (
 	"context"
 	"fmt"
+	"net"
 	"time"
 )
 
@@ -80,7 +81,10 @@ func (c *Client) establishConnection(ctx context.Context) error {
 
 // connectTCP establishes the TCP/TLS connection to the router.
 func (c *Client) connectTCP() error {
-	err := c.tcp.Connect()
+	err := c.tcp.Init("tcp://" + net.JoinHostPort(c.properties["i2cp.tcp.host"], c.properties["i2cp.tcp.port"]))
+	if err == nil {
+		err = c.tcp.Connect()
+	}
 	if err != nil {
 		c.trackError("network")
 		return fmt.Errorf("failed to connect TCP: %w", err)
