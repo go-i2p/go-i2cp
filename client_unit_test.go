@@ -1098,3 +1098,42 @@ func TestClient_ConnectsToConfiguredAddress(t *testing.T) {
 		t.Errorf("connected to %s, want %s", got, listener.Addr())
 	}
 }
+
+// fastRouterConn answers every message with a SessionStatus before Write
+// returns, like a router on the same machine can.
+type fastRouterConn struct {
+	net.Conn
+	client *Client
+}
+
+func (c *fastRouterConn) Write(p []byte) (int, error) {
+	c.client.onMsgSessionStatus(NewStream([]byte{0, 42, byte(I2CP_SESSION_STATUS_CREATED)}))
+	return len(p), nil
+}
+
+// TestClient_SessionStatusBeforeSendReturns verifies that a session is created
+// even if the router answers before CreateSession is done sending.
+func TestClient_SessionStatusBeforeSendReturns(t *testing.T) {
+	client := NewClient(&ClientCallBacks{})
+	client.tcp.conn = &fastRouterConn{client: client}
+
+	sess := NewSession(client, SessionCallbacks{})
+	if err := client.sendSessionCreationRequest(sess); err != nil {
+		t.Fatalf("sendSessionCreationRequest failed: %v", err)
+	}
+	if client.sessions[42] != sess || sess.ID() != 42 {
+		t.Errorf("session was not registered, ID is %d", sess.ID())
+	}
+}
+
+// TestClient_CreateSessionSendFails verifies that a session which could not be
+// requested isn't waited for.
+func TestClient_CreateSessionSendFails(t *testing.T) {
+	client := NewClient(&ClientCallBacks{})
+	if err := client.sendSessionCreationRequest(NewSession(client, SessionCallbacks{})); err == nil {
+		t.Fatal("expected an error without a connection")
+	}
+	if client.currentSession != nil {
+		t.Error("client still waits for the session")
+	}
+}

@@ -356,13 +356,19 @@ func (c *Client) configureSessionProperties(sess *Session) error {
 // The session status response will be processed asynchronously by ProcessIO.
 // Thread-safe: uses sessionMu to protect currentSession assignment.
 func (c *Client) sendSessionCreationRequest(sess *Session) error {
-	if err := c.msgCreateSession(sess.config, false); err != nil {
-		return fmt.Errorf("failed to send CreateSession message: %w", err)
-	}
-
+	// Set before sending, a local router can answer right away.
 	c.sessionMu.Lock()
 	c.currentSession = sess
 	c.sessionMu.Unlock()
+
+	if err := c.msgCreateSession(sess.config, false); err != nil {
+		c.sessionMu.Lock()
+		if c.currentSession == sess {
+			c.currentSession = nil
+		}
+		c.sessionMu.Unlock()
+		return fmt.Errorf("failed to send CreateSession message: %w", err)
+	}
 
 	Debug("CreateSession message sent, waiting for SessionCreated response...")
 	Debug("IMPORTANT: Ensure ProcessIO() is running in background to receive response")
