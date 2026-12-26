@@ -1610,6 +1610,10 @@ func (c *Client) processIncomingMessages(ctx context.Context) error {
 		}
 	}
 
+	if !c.tcp.hasConnection() && !c.IsAutoReconnectEnabled() {
+		return ErrConnectionClosed
+	}
+
 	return err
 }
 

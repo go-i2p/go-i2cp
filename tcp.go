@@ -372,6 +372,13 @@ func (tcp *Tcp) Disconnect() {
 	tcp.reader = nil
 }
 
+// hasConnection reports whether there is a connection that was not closed yet.
+func (tcp *Tcp) hasConnection() bool {
+	tcp.mu.RLock()
+	defer tcp.mu.RUnlock()
+	return tcp.conn != nil
+}
+
 func (tcp *Tcp) IsConnected() bool {
 	return tcp.CanRead()
 }

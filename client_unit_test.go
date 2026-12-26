@@ -2,6 +2,7 @@ package go_i2cp
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"sync"
@@ -1096,5 +1097,35 @@ func TestClient_ConnectsToConfiguredAddress(t *testing.T) {
 
 	if got := client.tcp.conn.RemoteAddr().String(); got != listener.Addr().String() {
 		t.Errorf("connected to %s, want %s", got, listener.Addr())
+	}
+}
+
+// TestClient_ProcessIOReportsClosedConnection verifies that ProcessIO returns an
+// error after the router closed the connection, so that callers can stop.
+func TestClient_ProcessIOReportsClosedConnection(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	_, port, _ := net.SplitHostPort(listener.Addr().String())
+
+	client := NewClient(&ClientCallBacks{})
+	client.SetProperty("i2cp.tcp.host", "127.0.0.1")
+	client.SetProperty("i2cp.tcp.port", port)
+	if err := client.connectTCP(); err != nil {
+		t.Fatalf("connectTCP failed: %v", err)
+	}
+	conn, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := client.ProcessIO(context.Background()); err != nil {
+		t.Fatalf("ProcessIO failed on an open connection: %v", err)
+	}
+	conn.Close()
+	if err := client.ProcessIO(context.Background()); !errors.Is(err, ErrConnectionClosed) {
+		t.Errorf("got %v, want %v", err, ErrConnectionClosed)
 	}
 }
