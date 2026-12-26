@@ -17,10 +17,13 @@ type Destination struct {
 	cert   *Certificate
 	sgk    SignatureKeyPair
 	pubKey [PUB_KEY_SIZE]byte
-	digest [DIGEST_SIZE]byte
-	b32    string
-	b64    string
-	crypto *Crypto
+	// sgkPadding fills the signing key field before the key. Other routers use
+	// random bytes, which are part of the destination's hash.
+	sgkPadding [96]byte
+	digest     [DIGEST_SIZE]byte
+	b32        string
+	b64        string
+	crypto     *Crypto
 }
 
 func NewDestination(crypto *Crypto) (dest *Destination, err error) {
@@ -107,6 +110,7 @@ func NewDestinationFromMessage(stream *Stream, crypto *Crypto) (dest *Destinatio
 		return nil, err
 	}
 	dest.pubKey = pubKey
+	copy(dest.sgkPadding[:], signingKeyPadded)
 
 	cert, err := NewCertificateFromMessage(stream)
 	if err != nil {
@@ -278,6 +282,7 @@ func (dest *Destination) Copy() (newDest Destination) {
 	newDest.cert = dest.cert
 	newDest.pubKey = dest.pubKey
 	newDest.sgk = dest.sgk
+	newDest.sgkPadding = dest.sgkPadding
 	newDest.b32 = dest.b32
 	newDest.b64 = dest.b64
 	newDest.digest = dest.digest
@@ -341,6 +346,7 @@ func (dest *Destination) WriteToMessage(stream *Stream) (err error) {
 
 	// Write 128-byte signing key field with Ed25519 key right-aligned at bytes 96-127
 	paddedSignKey := make([]byte, 128)
+	copy(paddedSignKey, dest.sgkPadding[:])
 	if dest.sgk.ed25519KeyPair != nil {
 		ed25519PubKey := dest.sgk.ed25519KeyPair.PublicKey()
 		copy(paddedSignKey[96:], ed25519PubKey[:]) // Right-align 32-byte key in 128-byte field

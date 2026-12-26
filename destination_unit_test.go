@@ -2,6 +2,7 @@ package go_i2cp
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"testing"
 )
 
@@ -42,6 +43,36 @@ func TestNewDestinationFromMessage(t *testing.T) {
 	finalB32 := secDest.b32
 	if initialB32 != finalB32 {
 		t.Fatalf("Recreated destination base32 addresses do not match %s != %s", initialB32, finalB32)
+	}
+}
+
+// TestNewDestinationFromMessage_KeepsPadding verifies that a destination with
+// random padding keeps its bytes, and with them its hash.
+func TestNewDestinationFromMessage_KeepsPadding(t *testing.T) {
+	crypto := NewCrypto()
+	randDest, err := NewDestination(crypto)
+	if err != nil {
+		t.Fatal("Could not create random destination.")
+	}
+	stream := NewStream(make([]byte, 0, 4096))
+	randDest.WriteToMessage(stream)
+	wire := bytes.Clone(stream.Bytes())
+	for i := range 256 + 96 {
+		wire[i] = byte(i*7 + 1)
+	}
+
+	dest, err := NewDestinationFromMessage(NewStream(bytes.Clone(wire)), crypto)
+	if err != nil {
+		t.Fatalf("Failed to create destination from message: '%s'", err.Error())
+	}
+	if dest.Hash() != sha256.Sum256(wire) {
+		t.Error("Hash changed")
+	}
+	written := NewStream(make([]byte, 0, 4096))
+	destCopy := dest.Copy()
+	destCopy.WriteToMessage(written)
+	if !bytes.Equal(written.Bytes(), wire) {
+		t.Error("Destination changed")
 	}
 }
 
