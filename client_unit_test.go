@@ -2,6 +2,7 @@ package go_i2cp
 
 import (
 	"context"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -1072,5 +1073,28 @@ func TestAutoReconnectParameterBoundaries(t *testing.T) {
 					tt.backoff, storedBackoff)
 			}
 		})
+	}
+}
+
+// TestClient_ConnectsToConfiguredAddress verifies that the host and port
+// properties decide which router the client connects to.
+func TestClient_ConnectsToConfiguredAddress(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	_, port, _ := net.SplitHostPort(listener.Addr().String())
+
+	client := NewClient(&ClientCallBacks{})
+	client.SetProperty("i2cp.tcp.host", "localhost")
+	client.SetProperty("i2cp.tcp.port", port)
+	if err := client.connectTCP(); err != nil {
+		t.Fatalf("connectTCP failed: %v", err)
+	}
+	defer client.tcp.Disconnect()
+
+	if got := client.tcp.conn.RemoteAddr().String(); got != listener.Addr().String() {
+		t.Errorf("connected to %s, want %s", got, listener.Addr())
 	}
 }
