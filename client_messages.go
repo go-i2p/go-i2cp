@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/go-i2p/common/base32"
 )
 
 func (c *Client) onMsgSetDate(stream *Stream) {
@@ -503,8 +501,7 @@ func (c *Client) parseDestReplyPayload(stream *Stream) (*Destination, string, er
 		return destination, destination.b32, nil
 	}
 
-	b32Encoded := base32.EncodeToString(stream.Bytes())
-	b32 := b32Encoded + ".b32.i2p"
+	b32 := b32Address(stream.Bytes())
 	Debug("Could not resolve destination")
 	return nil, b32, nil
 }

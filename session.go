@@ -3,11 +3,8 @@ package go_i2cp
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
-
-	"github.com/go-i2p/common/base32"
 )
 
 // NewSession creates a new I2CP session with the specified client and callbacks
@@ -899,17 +896,14 @@ func (session *Session) validateLookupRequest(address string) error {
 }
 
 // prepareLookupData determines lookup type and prepares lookup data bytes.
-// Base32 destination hashes are 56 characters and decode to 32 bytes (SHA-256).
+// Base32 destination hashes decode to 32 bytes (SHA-256), see b32Hash.
 func (session *Session) prepareLookupData(address string) (uint8, []byte, error) {
-	// Check for base32 destination hash (56 chars without .b32.i2p suffix)
-	// I2P base32 hashes: 32 bytes encoded with padding = 56 chars
-	if len(address) == 56 {
-		// Hash lookup - decode base32 to 32-byte hash
-		decoded, err := base32.DecodeString(strings.ToLower(address))
-		if err != nil {
-			return 0, nil, fmt.Errorf("invalid base32 hash: %w", err)
-		}
-		return 0, decoded, nil
+	hash, err := decodeB32Address(address)
+	if err != nil {
+		return 0, nil, fmt.Errorf("invalid base32 hash: %w", err)
+	}
+	if hash != nil {
+		return 0, hash.Bytes(), nil
 	}
 
 	// Hostname lookup

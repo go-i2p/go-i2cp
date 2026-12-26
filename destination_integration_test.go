@@ -2,8 +2,6 @@ package go_i2cp
 
 import (
 	"testing"
-
-	"github.com/go-i2p/common/base32"
 )
 
 // newTestDestReplyClient creates a Client with the maps required for DestReply
@@ -131,8 +129,7 @@ func TestOnMsgDestReply_FailedLookup(t *testing.T) {
 	stream.Write(hash)
 
 	// Convert hash to expected b32 address format
-	b32Encoded := base32.EncodeToString(hash)
-	b32Address := b32Encoded + ".b32.i2p"
+	b32Address := b32Address(hash)
 
 	// Setup lookup tracking
 	requestId := uint32(67890)
@@ -281,8 +278,7 @@ func TestOnMsgDestReply_ExactHash32Bytes(t *testing.T) {
 	stream := NewStream(hash)
 
 	// Calculate expected b32 address
-	b32Encoded := base32.EncodeToString(hash)
-	b32Address := b32Encoded + ".b32.i2p"
+	b32Address := b32Address(hash)
 
 	requestId := uint32(33333)
 	client.lookup[b32Address] = requestId
