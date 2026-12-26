@@ -35,11 +35,11 @@ func createTestGzipData(t *testing.T, protocol uint8, srcPort, destPort uint16, 
 	gzipData := buf.Bytes()
 
 	// Modify gzip header to embed I2CP fields:
-	// - Bytes 4-5: srcPort (little-endian)
-	// - Bytes 6-7: destPort (little-endian)
+	// - Bytes 4-5: srcPort (big-endian)
+	// - Bytes 6-7: destPort (big-endian)
 	// - Byte 9: protocol
-	binary.LittleEndian.PutUint16(gzipData[4:6], srcPort)
-	binary.LittleEndian.PutUint16(gzipData[6:8], destPort)
+	binary.BigEndian.PutUint16(gzipData[4:6], srcPort)
+	binary.BigEndian.PutUint16(gzipData[6:8], destPort)
 	gzipData[9] = protocol
 
 	return gzipData
@@ -277,7 +277,7 @@ func TestDecompressGzipPayload_EmptyContent(t *testing.T) {
 }
 
 // TestGzipHeaderPortExtraction tests correct extraction of source and dest ports
-// from gzip header mtime field (little-endian).
+// from gzip header mtime field (big-endian).
 func TestGzipHeaderPortExtraction(t *testing.T) {
 	client := NewClient(nil)
 
@@ -851,5 +851,21 @@ func TestParsePayloadHeader_TruncatedProtocol(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "failed to read protocol") {
 		t.Errorf("Unexpected error: %v", err)
+	}
+}
+
+// TestPortByteOrder verifies that ports are sent high byte first, as Java I2P
+// and i2pd do, and not only that we can read what we wrote.
+func TestPortByteOrder(t *testing.T) {
+	client := NewClient(&ClientCallBacks{})
+	out, err := client.compressPayload(NewStream([]byte("x")), 6, 0x1234, 80)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.Bytes()[4:8], []byte{0x12, 0x34, 0, 80}; !bytes.Equal(got, want) {
+		t.Errorf("ports are %x, want %x", got, want)
+	}
+	if _, srcPort, destPort := extractI2CPFieldsFromGzip(out.Bytes()); srcPort != 0x1234 || destPort != 80 {
+		t.Errorf("read ports %d and %d", srcPort, destPort)
 	}
 }
