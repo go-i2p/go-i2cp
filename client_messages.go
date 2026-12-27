@@ -110,9 +110,12 @@ func (c *Client) onMsgDisconnect(stream *Stream) {
 
 	c.recordDisconnectDebugInfo(reason, []byte(reason))
 	c.updateSessionStatesOnDisconnect(reason)
+	c.confirmDestroyOnDisconnect()
 	c.invokeDisconnectCallback(reason)
 
+	c.lock.Lock()
 	c.connected = false
+	c.lock.Unlock()
 	c.attemptAutoReconnect()
 }
 
@@ -142,6 +145,14 @@ func (c *Client) updateSessionStatesOnDisconnect(reason string) {
 	defer c.lock.Unlock()
 	for sessionID := range c.sessions {
 		c.stateTracker.SetState(sessionID, SessionStateDisconnected, fmt.Sprintf("disconnect: %s", reason))
+	}
+}
+
+// confirmDestroyOnDisconnect ends the wait for the confirmation of a destroyed
+// session. Routers may answer DestroySession with a Disconnect message.
+func (c *Client) confirmDestroyOnDisconnect() {
+	for _, sess := range c.snapshotSessions(func(*Session) bool { return true }) {
+		closeSessionDestroyConfirmedChannel(sess)
 	}
 }
 
@@ -951,10 +962,7 @@ func (c *Client) processDestroyedStatus(sess *Session, sessionID uint16) {
 	if c.stateTracker != nil && c.stateTracker.IsEnabled() {
 		c.stateTracker.SetState(sessionID, SessionStateDestroyed, "SessionStatus DESTROYED received")
 	}
-	if sess.destroyConfirmed != nil {
-		close(sess.destroyConfirmed)
-		sess.destroyConfirmed = nil
-	}
+	closeSessionDestroyConfirmedChannel(sess)
 }
 
 func (c *Client) onMsgSessionStatus(stream *Stream) {
