@@ -18,8 +18,9 @@ type Destination struct {
 	sgk    SignatureKeyPair
 	pubKey [PUB_KEY_SIZE]byte
 	// sgkPadding fills the signing key field before the key. Other routers use
-	// random bytes, which are part of the destination's hash.
-	sgkPadding [96]byte
+	// random bytes, which are part of the destination's hash. A DSA key takes up
+	// the whole field.
+	sgkPadding [128]byte
 	digest     [DIGEST_SIZE]byte
 	b32        string
 	b64        string
@@ -100,8 +101,8 @@ func wrapEd25519SignatureKeyPair(ed25519KeyPair *Ed25519KeyPair) SignatureKeyPai
 }
 
 // NewDestinationFromMessage reads a destination from an I2CP message stream.
-// NOTE: This function supports Ed25519 destinations with KEY certificates only.
-// Legacy DSA destinations are no longer supported.
+// Destinations with a NULL certificate have a DSA key. They can be connected to
+// and looked up, but not used for a session.
 func NewDestinationFromMessage(stream *Stream, crypto *Crypto) (dest *Destination, err error) {
 	dest = &Destination{crypto: crypto}
 
@@ -118,13 +119,16 @@ func NewDestinationFromMessage(stream *Stream, crypto *Crypto) (dest *Destinatio
 	}
 	dest.cert = cert
 
-	if CertType(cert) != CERTIFICATE_KEY {
-		return nil, fmt.Errorf("unsupported certificate type: %d (only KEY certificates with Ed25519 supported)", CertType(cert))
-	}
-
-	dest.sgk, err = createEd25519SigningKeyPair(signingKeyPadded)
-	if err != nil {
-		return nil, err
+	switch CertType(cert) {
+	case CERTIFICATE_KEY:
+		dest.sgk, err = createEd25519SigningKeyPair(signingKeyPadded)
+		if err != nil {
+			return nil, err
+		}
+	case CERTIFICATE_NULL:
+		// The DSA key fills all of sgkPadding.
+	default:
+		return nil, fmt.Errorf("unsupported certificate type: %d (only KEY and NULL certificates supported)", CertType(cert))
 	}
 
 	dest.generateB32()
@@ -312,6 +316,12 @@ func (dest *Destination) WriteToFile(filename string) (err error) {
 	return nil
 }
 
+// hasDSAKey reports whether the destination was read with a NULL certificate,
+// so that sgkPadding is its DSA public key.
+func (dest *Destination) hasDSAKey() bool {
+	return dest.sgk.ed25519KeyPair == nil && dest.cert != nil && CertType(dest.cert) == CERTIFICATE_NULL
+}
+
 // WriteToMessage writes the destination in I2CP/I2NP WIRE FORMAT.
 // This is the format used for transmitting destinations over the network and in datagram envelopes.
 //
@@ -351,7 +361,7 @@ func (dest *Destination) WriteToMessage(stream *Stream) (err error) {
 		ed25519PubKey := dest.sgk.ed25519KeyPair.PublicKey()
 		copy(paddedSignKey[96:], ed25519PubKey[:]) // Right-align 32-byte key in 128-byte field
 		Debug("[WriteToMessage] WROTE public key: %x", ed25519PubKey[:])
-	} else {
+	} else if !dest.hasDSAKey() {
 		return fmt.Errorf("no Ed25519 keypair available")
 	}
 
@@ -405,6 +415,10 @@ func (dest *Destination) WriteForSignature(stream *Stream) (err error) {
 			return fmt.Errorf("failed to write signing public key: %w", err)
 		}
 		Debug("[WriteForSignature] WROTE public key: %x", ed25519PubKey[:])
+	} else if dest.hasDSAKey() {
+		if _, err = stream.Write(dest.sgkPadding[:]); err != nil {
+			return fmt.Errorf("failed to write signing public key: %w", err)
+		}
 	} else {
 		return fmt.Errorf("no Ed25519 keypair available")
 	}
