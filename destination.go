@@ -1,6 +1,8 @@
 package go_i2cp
 
 import (
+	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -264,6 +266,29 @@ func NewDestinationFromBase64(base64Str string, crypto *Crypto) (dest *Destinati
 	}
 	stream := NewStream(decoded)
 	return NewDestinationFromMessage(stream, crypto)
+}
+
+// NewDestinationFromKeys returns the destination in data, in the format of
+// WriteToMessage, together with its Ed25519 private key. The key is the 32-byte
+// seed, optionally followed by the public key.
+func NewDestinationFromKeys(data, privateKey []byte, crypto *Crypto) (*Destination, error) {
+	if len(privateKey) != ed25519.SeedSize && len(privateKey) != ed25519.PrivateKeySize {
+		return nil, fmt.Errorf("invalid Ed25519 private key length: %d", len(privateKey))
+	}
+	dest, err := NewDestinationFromMessage(NewStream(data), crypto)
+	if err != nil {
+		return nil, err
+	}
+	key := ed25519.NewKeyFromSeed(privateKey[:ed25519.SeedSize])
+	keyPair := dest.sgk.ed25519KeyPair
+	if !bytes.Equal(key[ed25519.SeedSize:], keyPair.publicKey) {
+		return nil, errors.New("private key does not belong to the destination")
+	}
+	keyPair.privateKey, err = cryptoed25519.CreateEd25519PrivateKeyFromBytes(key)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create Ed25519 private key: %w", err)
+	}
+	return dest, nil
 }
 
 func NewDestinationFromFile(file *os.File, crypto *Crypto) (*Destination, error) {
