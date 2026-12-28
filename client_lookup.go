@@ -71,6 +71,11 @@ func (c *Client) msgHostLookup(sess *Session, requestId, timeout uint32, typ uin
 
 // msgReconfigureSession sends ReconfigureSessionMessage (type 2) for dynamic session updates
 
+const (
+	b32Suffix  = ".b32.i2p"
+	b32HashLen = 52 // Length of a base32-encoded 32-byte hash without padding
+)
+
 func validateLookupParameters(ctx context.Context, session *Session, address string) error {
 	if session == nil {
 		return fmt.Errorf("session cannot be nil: %w", ErrInvalidArgument)
@@ -84,19 +89,33 @@ func validateLookupParameters(ctx context.Context, session *Session, address str
 	return nil
 }
 
+// b32Address returns the address of the destination with the given hash. It has
+// no padding, as in the rest of the I2P network.
+func b32Address(hash []byte) string {
+	return strings.TrimRight(base32.EncodeToString(hash), "=") + b32Suffix
+}
+
+// b32Hash returns the hash part of an address, without padding. It is empty if
+// the address is a hostname, or the longer address of an encrypted LeaseSet,
+// which the router has to resolve. The ".b32.i2p" suffix is optional.
+func b32Hash(address string) string {
+	host := strings.TrimRight(strings.TrimSuffix(strings.ToLower(address), b32Suffix), "=")
+	if len(host) != b32HashLen || strings.Contains(host, ".") {
+		return ""
+	}
+	return host
+}
+
 // decodeB32Address attempts to decode a b32 address and returns the hash bytes.
 // Returns nil stream if address is not b32 format or decoding fails.
 func decodeB32Address(address string) (*Stream, error) {
-	b32Len := 56 + 8 // base32-encoded 32-byte hash + ".b32.i2p"
-
-	if len(address) != b32Len {
+	host := b32Hash(address)
+	if host == "" {
 		return nil, nil // Not a b32 address
 	}
 
 	Debug("Lookup of b32 address detected, decode and use hash for faster lookup.")
-	host := address[:strings.Index(address, ".")]
-
-	decodedBytes, err := base32.DecodeString(host)
+	decodedBytes, err := base32.DecodeString(host + "====")
 	if err != nil || len(decodedBytes) == 0 {
 		Warning("Failed to decode hash of address '%s'", address)
 		return nil, fmt.Errorf("failed to decode b32 address: %w", err)
@@ -135,7 +154,7 @@ func (c *Client) executeLookupRequest(session *Session, requestId uint32, addres
 	// Legacy router - use deprecated DestLookup
 	Warning("Router version %v < 0.9.11 detected, using deprecated DestLookup (HostLookup unavailable)", c.router.version)
 	c.lock.Lock()
-	c.lookup[address] = requestId
+	c.lookup[b32Address(hashStream.Bytes())] = requestId
 	c.lock.Unlock()
 	return c.msgDestLookup(hashStream.Bytes(), true)
 }
@@ -144,9 +163,8 @@ func (c *Client) executeLookupRequest(session *Session, requestId uint32, addres
 // Returns error if validation fails.
 func (c *Client) validateLookupAddress(address string) error {
 	routerCanHostLookup := (c.router.capabilities & ROUTER_CAN_HOST_LOOKUP) == ROUTER_CAN_HOST_LOOKUP
-	b32Len := 56 + 8
 
-	if !routerCanHostLookup && len(address) != b32Len {
+	if !routerCanHostLookup && b32Hash(address) == "" {
 		Warning("Address '%s' is not a b32 address %d.", address, len(address))
 		return ErrInvalidDestination
 	}

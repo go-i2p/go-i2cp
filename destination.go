@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 
-	"github.com/go-i2p/common/base32"
 	"github.com/go-i2p/common/base64"
 	"github.com/go-i2p/common/certificate"
 	cryptoed25519 "github.com/go-i2p/crypto/ed25519"
@@ -523,9 +522,7 @@ func (dest *Destination) generateB32() {
 	}
 	// Use stdlib crypto/sha256 for hashing
 	hash := sha256.Sum256(stream.Bytes())
-	// Use common/base32 for I2P-specific base32 encoding
-	b32Encoded := base32.EncodeToString(hash[:])
-	dest.b32 = b32Encoded + ".b32.i2p"
+	dest.b32 = b32Address(hash[:])
 	Debug("New destination %s", dest.b32)
 }
 
