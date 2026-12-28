@@ -364,8 +364,8 @@ func validateGzipHeaderBytes(gzipData []byte) error {
 
 // extractI2CPFieldsFromGzip extracts protocol and port info from gzip header fields.
 func extractI2CPFieldsFromGzip(gzipData []byte) (protocol uint8, srcPort, destPort uint16) {
-	srcPort = binary.LittleEndian.Uint16(gzipData[4:6])
-	destPort = binary.LittleEndian.Uint16(gzipData[6:8])
+	srcPort = binary.BigEndian.Uint16(gzipData[4:6])
+	destPort = binary.BigEndian.Uint16(gzipData[6:8])
 	protocol = gzipData[9]
 	return protocol, srcPort, destPort
 }
