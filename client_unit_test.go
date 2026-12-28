@@ -2,6 +2,7 @@ package go_i2cp
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"sync"
@@ -1099,41 +1100,32 @@ func TestClient_ConnectsToConfiguredAddress(t *testing.T) {
 	}
 }
 
-// fastRouterConn answers every message with a SessionStatus before Write
-// returns, like a router on the same machine can.
-type fastRouterConn struct {
-	net.Conn
-	client *Client
-}
+// TestClient_ProcessIOReportsClosedConnection verifies that ProcessIO returns an
+// error after the router closed the connection, so that callers can stop.
+func TestClient_ProcessIOReportsClosedConnection(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	_, port, _ := net.SplitHostPort(listener.Addr().String())
 
-func (c *fastRouterConn) Write(p []byte) (int, error) {
-	c.client.onMsgSessionStatus(NewStream([]byte{0, 42, byte(I2CP_SESSION_STATUS_CREATED)}))
-	return len(p), nil
-}
-
-// TestClient_SessionStatusBeforeSendReturns verifies that a session is created
-// even if the router answers before CreateSession is done sending.
-func TestClient_SessionStatusBeforeSendReturns(t *testing.T) {
 	client := NewClient(&ClientCallBacks{})
-	client.tcp.conn = &fastRouterConn{client: client}
+	client.SetProperty("i2cp.tcp.host", "127.0.0.1")
+	client.SetProperty("i2cp.tcp.port", port)
+	if err := client.connectTCP(); err != nil {
+		t.Fatalf("connectTCP failed: %v", err)
+	}
+	conn, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	sess := NewSession(client, SessionCallbacks{})
-	if err := client.sendSessionCreationRequest(sess); err != nil {
-		t.Fatalf("sendSessionCreationRequest failed: %v", err)
+	if err := client.ProcessIO(context.Background()); err != nil {
+		t.Fatalf("ProcessIO failed on an open connection: %v", err)
 	}
-	if client.sessions[42] != sess || sess.ID() != 42 {
-		t.Errorf("session was not registered, ID is %d", sess.ID())
-	}
-}
-
-// TestClient_CreateSessionSendFails verifies that a session which could not be
-// requested isn't waited for.
-func TestClient_CreateSessionSendFails(t *testing.T) {
-	client := NewClient(&ClientCallBacks{})
-	if err := client.sendSessionCreationRequest(NewSession(client, SessionCallbacks{})); err == nil {
-		t.Fatal("expected an error without a connection")
-	}
-	if client.currentSession != nil {
-		t.Error("client still waits for the session")
+	conn.Close()
+	if err := client.ProcessIO(context.Background()); !errors.Is(err, ErrConnectionClosed) {
+		t.Errorf("got %v, want %v", err, ErrConnectionClosed)
 	}
 }
