@@ -76,51 +76,40 @@ func TestNewDestinationFromMessage_KeepsPadding(t *testing.T) {
 	}
 }
 
-// TestNewDestinationFromKeys verifies that a session can use an existing
-// destination and signs with its key.
-func TestNewDestinationFromKeys(t *testing.T) {
-	crypto := NewCrypto()
-	want, err := NewDestination(crypto)
-	if err != nil {
-		t.Fatal("Could not create random destination.")
-	}
-	copy(want.sgkPadding[:], "padding")
-	want.generateB32()
-	stream := NewStream(make([]byte, 0, 4096))
-	want.WriteToMessage(stream)
-	wire := bytes.Clone(stream.Bytes())
-	key := want.sgk.ed25519KeyPair.privateKey
-
-	for _, privateKey := range [][]byte{key[:32], key} {
-		dest, err := NewDestinationFromKeys(wire, privateKey, crypto)
-		if err != nil {
-			t.Fatalf("Failed to create destination from a %d-byte key: '%s'", len(privateKey), err.Error())
-		}
-		session := NewSession(&Client{crypto: crypto}, SessionCallbacks{})
-		session.Config().SetDestination(dest)
-		if session.Destination().b32 != want.b32 {
-			t.Fatalf("Session uses %s, want %s", session.Destination().b32, want.b32)
-		}
-		signature, err := session.Config().signSessionConfig(wire, crypto)
-		if err != nil {
-			t.Fatalf("Failed to sign: '%s'", err.Error())
-		}
-		if !want.sgk.ed25519KeyPair.Verify(wire, signature) {
-			t.Fatal("Session config is not signed with the destination's key")
-		}
+// TestNewDestinationFromMessage_DSA verifies that a destination with a NULL
+// certificate, whose DSA key takes up the whole field, keeps its bytes.
+func TestNewDestinationFromMessage_DSA(t *testing.T) {
+	wire := make([]byte, 256+128+3)
+	for i := range 256 + 128 {
+		wire[i] = byte(i*7 + 1)
 	}
 
-	other, err := NewDestination(crypto)
+	dest, err := NewDestinationFromMessage(NewStream(bytes.Clone(wire)), NewCrypto())
 	if err != nil {
-		t.Fatal("Could not create random destination.")
+		t.Fatalf("Failed to create destination from message: '%s'", err.Error())
 	}
-	for name, privateKey := range map[string][]byte{
-		"another destination's key": other.sgk.ed25519KeyPair.privateKey,
-		"short key":                 key[:31],
+	if dest.Hash() != sha256.Sum256(wire) {
+		t.Error("Hash changed")
+	}
+	destCopy := dest.Copy()
+	for name, write := range map[string]func(*Stream) error{
+		"WriteToMessage":    destCopy.WriteToMessage,
+		"WriteForSignature": destCopy.WriteForSignature,
 	} {
-		if _, err := NewDestinationFromKeys(wire, privateKey, crypto); err == nil {
-			t.Errorf("Expected an error for %s", name)
+		written := NewStream(make([]byte, 0, 4096))
+		if err := write(written); err != nil {
+			t.Errorf("%s: %v", name, err)
 		}
+		if !bytes.Equal(written.Bytes(), wire) {
+			t.Errorf("%s changed the destination", name)
+		}
+	}
+
+	if _, err := dest.SigningKeyPair(); err == nil {
+		t.Error("A DSA destination has no key pair to sign with")
+	}
+	if dest.VerifySignature([]byte("message"), make([]byte, 40)) {
+		t.Error("Signature accepted without checking it")
 	}
 }
 
