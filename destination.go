@@ -1,13 +1,14 @@
 package go_i2cp
 
 import (
+	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 
-	"github.com/go-i2p/common/base32"
 	"github.com/go-i2p/common/base64"
 	"github.com/go-i2p/common/certificate"
 	cryptoed25519 "github.com/go-i2p/crypto/ed25519"
@@ -18,8 +19,9 @@ type Destination struct {
 	sgk    SignatureKeyPair
 	pubKey [PUB_KEY_SIZE]byte
 	// sgkPadding fills the signing key field before the key. Other routers use
-	// random bytes, which are part of the destination's hash.
-	sgkPadding [96]byte
+	// random bytes, which are part of the destination's hash. A DSA key takes up
+	// the whole field.
+	sgkPadding [128]byte
 	digest     [DIGEST_SIZE]byte
 	b32        string
 	b64        string
@@ -100,8 +102,8 @@ func wrapEd25519SignatureKeyPair(ed25519KeyPair *Ed25519KeyPair) SignatureKeyPai
 }
 
 // NewDestinationFromMessage reads a destination from an I2CP message stream.
-// NOTE: This function supports Ed25519 destinations with KEY certificates only.
-// Legacy DSA destinations are no longer supported.
+// Destinations with a NULL certificate have a DSA key. They can be connected to
+// and looked up, but not used for a session.
 func NewDestinationFromMessage(stream *Stream, crypto *Crypto) (dest *Destination, err error) {
 	dest = &Destination{crypto: crypto}
 
@@ -118,13 +120,16 @@ func NewDestinationFromMessage(stream *Stream, crypto *Crypto) (dest *Destinatio
 	}
 	dest.cert = cert
 
-	if CertType(cert) != CERTIFICATE_KEY {
-		return nil, fmt.Errorf("unsupported certificate type: %d (only KEY certificates with Ed25519 supported)", CertType(cert))
-	}
-
-	dest.sgk, err = createEd25519SigningKeyPair(signingKeyPadded)
-	if err != nil {
-		return nil, err
+	switch CertType(cert) {
+	case CERTIFICATE_KEY:
+		dest.sgk, err = createEd25519SigningKeyPair(signingKeyPadded)
+		if err != nil {
+			return nil, err
+		}
+	case CERTIFICATE_NULL:
+		// The DSA key fills all of sgkPadding.
+	default:
+		return nil, fmt.Errorf("unsupported certificate type: %d (only KEY and NULL certificates supported)", CertType(cert))
 	}
 
 	dest.generateB32()
@@ -266,6 +271,29 @@ func NewDestinationFromBase64(base64Str string, crypto *Crypto) (dest *Destinati
 	return NewDestinationFromMessage(stream, crypto)
 }
 
+// NewDestinationFromKeys returns the destination in data, in the format of
+// WriteToMessage, together with its Ed25519 private key. The key is the 32-byte
+// seed, optionally followed by the public key.
+func NewDestinationFromKeys(data, privateKey []byte, crypto *Crypto) (*Destination, error) {
+	if len(privateKey) != ed25519.SeedSize && len(privateKey) != ed25519.PrivateKeySize {
+		return nil, fmt.Errorf("invalid Ed25519 private key length: %d", len(privateKey))
+	}
+	dest, err := NewDestinationFromMessage(NewStream(data), crypto)
+	if err != nil {
+		return nil, err
+	}
+	key := ed25519.NewKeyFromSeed(privateKey[:ed25519.SeedSize])
+	keyPair := dest.sgk.ed25519KeyPair
+	if !bytes.Equal(key[ed25519.SeedSize:], keyPair.publicKey) {
+		return nil, errors.New("private key does not belong to the destination")
+	}
+	keyPair.privateKey, err = cryptoed25519.CreateEd25519PrivateKeyFromBytes(key)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create Ed25519 private key: %w", err)
+	}
+	return dest, nil
+}
+
 func NewDestinationFromFile(file *os.File, crypto *Crypto) (*Destination, error) {
 	// Read all data from file
 	data, err := io.ReadAll(file)
@@ -312,6 +340,12 @@ func (dest *Destination) WriteToFile(filename string) (err error) {
 	return nil
 }
 
+// hasDSAKey reports whether the destination was read with a NULL certificate,
+// so that sgkPadding is its DSA public key.
+func (dest *Destination) hasDSAKey() bool {
+	return dest.sgk.ed25519KeyPair == nil && dest.cert != nil && CertType(dest.cert) == CERTIFICATE_NULL
+}
+
 // WriteToMessage writes the destination in I2CP/I2NP WIRE FORMAT.
 // This is the format used for transmitting destinations over the network and in datagram envelopes.
 //
@@ -351,7 +385,7 @@ func (dest *Destination) WriteToMessage(stream *Stream) (err error) {
 		ed25519PubKey := dest.sgk.ed25519KeyPair.PublicKey()
 		copy(paddedSignKey[96:], ed25519PubKey[:]) // Right-align 32-byte key in 128-byte field
 		Debug("[WriteToMessage] WROTE public key: %x", ed25519PubKey[:])
-	} else {
+	} else if !dest.hasDSAKey() {
 		return fmt.Errorf("no Ed25519 keypair available")
 	}
 
@@ -405,6 +439,10 @@ func (dest *Destination) WriteForSignature(stream *Stream) (err error) {
 			return fmt.Errorf("failed to write signing public key: %w", err)
 		}
 		Debug("[WriteForSignature] WROTE public key: %x", ed25519PubKey[:])
+	} else if dest.hasDSAKey() {
+		if _, err = stream.Write(dest.sgkPadding[:]); err != nil {
+			return fmt.Errorf("failed to write signing public key: %w", err)
+		}
 	} else {
 		return fmt.Errorf("no Ed25519 keypair available")
 	}
@@ -523,9 +561,7 @@ func (dest *Destination) generateB32() {
 	}
 	// Use stdlib crypto/sha256 for hashing
 	hash := sha256.Sum256(stream.Bytes())
-	// Use common/base32 for I2P-specific base32 encoding
-	b32Encoded := base32.EncodeToString(hash[:])
-	dest.b32 = b32Encoded + ".b32.i2p"
+	dest.b32 = b32Address(hash[:])
 	Debug("New destination %s", dest.b32)
 }
 

@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/go-i2p/common/base32"
 )
 
 func (c *Client) onMsgSetDate(stream *Stream) {
@@ -110,9 +108,12 @@ func (c *Client) onMsgDisconnect(stream *Stream) {
 
 	c.recordDisconnectDebugInfo(reason, []byte(reason))
 	c.updateSessionStatesOnDisconnect(reason)
+	c.confirmDestroyOnDisconnect()
 	c.invokeDisconnectCallback(reason)
 
+	c.lock.Lock()
 	c.connected = false
+	c.lock.Unlock()
 	c.attemptAutoReconnect()
 }
 
@@ -142,6 +143,14 @@ func (c *Client) updateSessionStatesOnDisconnect(reason string) {
 	defer c.lock.Unlock()
 	for sessionID := range c.sessions {
 		c.stateTracker.SetState(sessionID, SessionStateDisconnected, fmt.Sprintf("disconnect: %s", reason))
+	}
+}
+
+// confirmDestroyOnDisconnect ends the wait for the confirmation of a destroyed
+// session. Routers may answer DestroySession with a Disconnect message.
+func (c *Client) confirmDestroyOnDisconnect() {
+	for _, sess := range c.snapshotSessions(func(*Session) bool { return true }) {
+		closeSessionDestroyConfirmedChannel(sess)
 	}
 }
 
@@ -364,8 +373,8 @@ func validateGzipHeaderBytes(gzipData []byte) error {
 
 // extractI2CPFieldsFromGzip extracts protocol and port info from gzip header fields.
 func extractI2CPFieldsFromGzip(gzipData []byte) (protocol uint8, srcPort, destPort uint16) {
-	srcPort = binary.LittleEndian.Uint16(gzipData[4:6])
-	destPort = binary.LittleEndian.Uint16(gzipData[6:8])
+	srcPort = binary.BigEndian.Uint16(gzipData[4:6])
+	destPort = binary.BigEndian.Uint16(gzipData[6:8])
 	protocol = gzipData[9]
 	return protocol, srcPort, destPort
 }
@@ -503,8 +512,7 @@ func (c *Client) parseDestReplyPayload(stream *Stream) (*Destination, string, er
 		return destination, destination.b32, nil
 	}
 
-	b32Encoded := base32.EncodeToString(stream.Bytes())
-	b32 := b32Encoded + ".b32.i2p"
+	b32 := b32Address(stream.Bytes())
 	Debug("Could not resolve destination")
 	return nil, b32, nil
 }
@@ -951,10 +959,7 @@ func (c *Client) processDestroyedStatus(sess *Session, sessionID uint16) {
 	if c.stateTracker != nil && c.stateTracker.IsEnabled() {
 		c.stateTracker.SetState(sessionID, SessionStateDestroyed, "SessionStatus DESTROYED received")
 	}
-	if sess.destroyConfirmed != nil {
-		close(sess.destroyConfirmed)
-		sess.destroyConfirmed = nil
-	}
+	closeSessionDestroyConfirmedChannel(sess)
 }
 
 func (c *Client) onMsgSessionStatus(stream *Stream) {

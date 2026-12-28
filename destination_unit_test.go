@@ -76,6 +76,43 @@ func TestNewDestinationFromMessage_KeepsPadding(t *testing.T) {
 	}
 }
 
+// TestNewDestinationFromMessage_DSA verifies that a destination with a NULL
+// certificate, whose DSA key takes up the whole field, keeps its bytes.
+func TestNewDestinationFromMessage_DSA(t *testing.T) {
+	wire := make([]byte, 256+128+3)
+	for i := range 256 + 128 {
+		wire[i] = byte(i*7 + 1)
+	}
+
+	dest, err := NewDestinationFromMessage(NewStream(bytes.Clone(wire)), NewCrypto())
+	if err != nil {
+		t.Fatalf("Failed to create destination from message: '%s'", err.Error())
+	}
+	if dest.Hash() != sha256.Sum256(wire) {
+		t.Error("Hash changed")
+	}
+	destCopy := dest.Copy()
+	for name, write := range map[string]func(*Stream) error{
+		"WriteToMessage":    destCopy.WriteToMessage,
+		"WriteForSignature": destCopy.WriteForSignature,
+	} {
+		written := NewStream(make([]byte, 0, 4096))
+		if err := write(written); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if !bytes.Equal(written.Bytes(), wire) {
+			t.Errorf("%s changed the destination", name)
+		}
+	}
+
+	if _, err := dest.SigningKeyPair(); err == nil {
+		t.Error("A DSA destination has no key pair to sign with")
+	}
+	if dest.VerifySignature([]byte("message"), make([]byte, 40)) {
+		t.Error("Signature accepted without checking it")
+	}
+}
+
 func TestNewDestinationFromBase64(t *testing.T) {
 	crypto := NewCrypto()
 	randDest, err := NewDestination(crypto)

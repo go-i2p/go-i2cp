@@ -795,7 +795,7 @@ func TestDestinationLookupDecodeErrorHandling(t *testing.T) {
 	}{
 		{
 			name:            "invalid b32 address - decode fails",
-			address:         "invalid!@#$%^&*invalid!@#$%^&*invalid!@#$%^&*invalid!@#$.b32.i2p", // 56 chars + .b32.i2p but invalid base32
+			address:         "invalid!@#$%^&*invalid!@#$%^&*invalid!@#$%^&*invalid.b32.i2p", // 52 chars + .b32.i2p but invalid base32
 			mockDecodeError: true,
 			wantRequestId:   0, // Should return 0 on decode failure
 			description:     "Should return 0 and log warning when b32 decode fails",

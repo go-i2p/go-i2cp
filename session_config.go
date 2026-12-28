@@ -333,6 +333,12 @@ func (config *SessionConfig) SetProperty(prop SessionConfigProperty, value strin
 	config.properties[prop] = value
 }
 
+// SetDestination makes the session use dest instead of a new destination. It
+// must be called before CreateSession, and dest needs its private key.
+func (config *SessionConfig) SetDestination(dest *Destination) {
+	config.destination = dest
+}
+
 func (config *SessionConfig) GetProperty(prop SessionConfigProperty) string {
 	return config.properties[prop]
 }
