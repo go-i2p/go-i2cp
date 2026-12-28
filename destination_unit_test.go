@@ -76,6 +76,54 @@ func TestNewDestinationFromMessage_KeepsPadding(t *testing.T) {
 	}
 }
 
+// TestNewDestinationFromKeys verifies that a session can use an existing
+// destination and signs with its key.
+func TestNewDestinationFromKeys(t *testing.T) {
+	crypto := NewCrypto()
+	want, err := NewDestination(crypto)
+	if err != nil {
+		t.Fatal("Could not create random destination.")
+	}
+	copy(want.sgkPadding[:], "padding")
+	want.generateB32()
+	stream := NewStream(make([]byte, 0, 4096))
+	want.WriteToMessage(stream)
+	wire := bytes.Clone(stream.Bytes())
+	key := want.sgk.ed25519KeyPair.privateKey
+
+	for _, privateKey := range [][]byte{key[:32], key} {
+		dest, err := NewDestinationFromKeys(wire, privateKey, crypto)
+		if err != nil {
+			t.Fatalf("Failed to create destination from a %d-byte key: '%s'", len(privateKey), err.Error())
+		}
+		session := NewSession(&Client{crypto: crypto}, SessionCallbacks{})
+		session.Config().SetDestination(dest)
+		if session.Destination().b32 != want.b32 {
+			t.Fatalf("Session uses %s, want %s", session.Destination().b32, want.b32)
+		}
+		signature, err := session.Config().signSessionConfig(wire, crypto)
+		if err != nil {
+			t.Fatalf("Failed to sign: '%s'", err.Error())
+		}
+		if !want.sgk.ed25519KeyPair.Verify(wire, signature) {
+			t.Fatal("Session config is not signed with the destination's key")
+		}
+	}
+
+	other, err := NewDestination(crypto)
+	if err != nil {
+		t.Fatal("Could not create random destination.")
+	}
+	for name, privateKey := range map[string][]byte{
+		"another destination's key": other.sgk.ed25519KeyPair.privateKey,
+		"short key":                 key[:31],
+	} {
+		if _, err := NewDestinationFromKeys(wire, privateKey, crypto); err == nil {
+			t.Errorf("Expected an error for %s", name)
+		}
+	}
+}
+
 func TestNewDestinationFromBase64(t *testing.T) {
 	crypto := NewCrypto()
 	randDest, err := NewDestination(crypto)
