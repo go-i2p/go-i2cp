@@ -1451,8 +1451,8 @@ func (c *Client) compressPayload(payload *Stream, protocol uint8, srcPort, destP
 		return nil, fmt.Errorf("failed to finalize compression: %w", err)
 	}
 	header := out.Bytes()[:10]
-	binary.LittleEndian.PutUint16(header[4:6], srcPort)
-	binary.LittleEndian.PutUint16(header[6:8], destPort)
+	binary.BigEndian.PutUint16(header[4:6], srcPort)
+	binary.BigEndian.PutUint16(header[6:8], destPort)
 	header[9] = protocol
 	return out, nil
 }
