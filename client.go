@@ -1606,6 +1606,9 @@ func (c *Client) processIncomingMessages(ctx context.Context) error {
 
 		Debug("ProcessIO: Waiting for message from router...")
 		if err = c.recvMessage(I2CP_MSG_ANY, c.receiveStream, true); err != nil {
+			// Where the next message begins is unknown now. The router keeps the
+			// sessions until the connection is closed.
+			c.tcp.Disconnect()
 			return fmt.Errorf("failed to receive message: %w", err)
 		}
 	}
