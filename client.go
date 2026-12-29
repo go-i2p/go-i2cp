@@ -1721,10 +1721,10 @@ func (c *Client) waitForPendingOperations() {
 // cleanupConnection performs final cleanup including disconnecting TCP and updating metrics.
 func (c *Client) cleanupConnection() {
 	c.tcp.Disconnect()
-	c.connected = false
 
-	// Clear abandoned lookup entries to prevent memory leaks
 	c.lock.Lock()
+	c.connected = false
+	// Clear abandoned lookup entries to prevent memory leaks
 	c.lookupReq = make(map[uint32]LookupEntry)
 	c.lookup = make(map[string]uint32)
 	c.lock.Unlock()
