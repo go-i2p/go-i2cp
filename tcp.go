@@ -258,6 +258,8 @@ func (tcp *Tcp) Send(buf *Stream) (i int, err error) {
 	return i, err
 }
 
+// Receive fills buf. A single Read can return less, as a message can start
+// anywhere in the buffer of the reader.
 func (tcp *Tcp) Receive(buf *Stream) (i int, err error) {
 	// Use buffered reader to preserve data consumed by CanRead()
 	tcp.mu.RLock()
@@ -265,9 +267,9 @@ func (tcp *Tcp) Receive(buf *Stream) (i int, err error) {
 	conn := tcp.conn
 	tcp.mu.RUnlock()
 	if reader != nil {
-		i, err = reader.Read(buf.Bytes())
+		i, err = io.ReadFull(reader, buf.Bytes())
 	} else if conn != nil {
-		i, err = conn.Read(buf.Bytes())
+		i, err = io.ReadFull(conn, buf.Bytes())
 	} else {
 		err = fmt.Errorf("connection not established")
 	}
