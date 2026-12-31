@@ -270,7 +270,9 @@ func (c *Client) sendMessage(typ uint8, stream *Stream, queue bool) (err error) 
 	send := c.buildMessageFrame(typ, stream)
 	c.recordSentMessageStats(typ, send.Len())
 
-	if queue {
+	// ProcessIO sends the queue only when no messages come in, so that is no way
+	// to send during a download.
+	if queue && (c.IsBatchingEnabled() || !c.tcp.hasConnection()) {
 		return c.queueMessage(send)
 	}
 	return c.sendMessageDirect(typ, send)
