@@ -573,9 +573,6 @@ func (dest *Destination) generateB64() {
 		Error("Failed to generate b64 address: %v", err)
 		return
 	}
-	if stream.Len() > 0 {
-		fmt.Printf("Stream len %d \n", stream.Len())
-	}
 	// Use common/base64 for I2P-specific base64 encoding (already uses - and ~ chars)
 	dest.b64 = base64.EncodeToString(stream.Bytes())
 }
