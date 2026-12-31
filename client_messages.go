@@ -918,9 +918,12 @@ func (c *Client) handleMissingSession(sessionID uint16, sessionStatus uint8) {
 	currentSess := c.currentSession
 	c.sessionMu.RUnlock()
 
-	if SessionStatus(sessionStatus) == I2CP_SESSION_STATUS_DESTROYED && currentSess != nil {
-		c.handleRejectedSession(sessionID, sessionStatus)
-		return
+	switch SessionStatus(sessionStatus) {
+	case I2CP_SESSION_STATUS_DESTROYED, I2CP_SESSION_STATUS_INVALID, I2CP_SESSION_STATUS_REFUSED:
+		if currentSess != nil {
+			c.handleRejectedSession(sessionID, sessionStatus)
+			return
+		}
 	}
 	c.lock.Unlock()
 	Fatal("Session with id %d doesn't exists in client instance %p.", sessionID, c)
@@ -929,11 +932,11 @@ func (c *Client) handleMissingSession(sessionID uint16, sessionStatus uint8) {
 // handleRejectedSession handles the case when the router rejects session creation.
 // Thread-safe: uses sessionMu to protect currentSession access and SetID for thread-safe id assignment.
 func (c *Client) handleRejectedSession(sessionID uint16, sessionStatus uint8) {
-	Debug("Router rejected session creation for sessionID %d (received DESTROYED without CREATED)", sessionID)
+	Debug("Router rejected session creation for sessionID %d (received %d without CREATED)", sessionID, sessionStatus)
 	if c.stateTracker != nil && c.stateTracker.IsEnabled() {
 		c.stateTracker.SetState(sessionID, SessionStateRejected, "session rejected by router")
 	}
-	Error("❌ Session %d REJECTED by router (SessionStatus=DESTROYED without CREATED)", sessionID)
+	Error("❌ Session %d REJECTED by router (SessionStatus=%d without CREATED)", sessionID, sessionStatus)
 
 	c.sessionMu.Lock()
 	sess := c.currentSession

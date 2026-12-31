@@ -13,7 +13,7 @@ import (
 // IMPORTANT: This function will block until:
 //  1. The router confirms the session (I2CP_SESSION_STATUS_CREATED), OR
 //  2. The context expires/is cancelled, OR
-//  3. The router rejects the session (I2CP_SESSION_STATUS_INVALID)
+//  3. The router rejects the session (I2CP_SESSION_STATUS_INVALID or REFUSED)
 //
 // This function is suitable for simple applications and testing. For production use with
 // multiple sessions or complex I/O patterns, use the async CreateSession with manual ProcessIO.
@@ -95,6 +95,9 @@ func wrapSessionCallbacks(sess *Session, sessionCreated chan<- error) {
 		case I2CP_SESSION_STATUS_INVALID:
 			Debug("CreateSessionSync: Session rejected by router")
 			sessionCreated <- fmt.Errorf("session rejected by router: status INVALID")
+		case I2CP_SESSION_STATUS_REFUSED:
+			Debug("CreateSessionSync: Session refused by router")
+			sessionCreated <- ErrSessionRefused
 		case I2CP_SESSION_STATUS_DESTROYED:
 			Debug("CreateSessionSync: Session destroyed before creation confirmed")
 			sessionCreated <- fmt.Errorf("session destroyed: %w", ErrSessionInvalid)
