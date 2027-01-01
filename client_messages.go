@@ -381,13 +381,15 @@ func extractI2CPFieldsFromGzip(gzipData []byte) (protocol uint8, srcPort, destPo
 
 // decompressGzipPayload decompresses gzip data and returns the payload.
 func (c *Client) decompressGzipPayload(gzipData []byte) (*bytes.Buffer, error) {
-	reader, err := gzip.NewReader(bytes.NewReader(gzipData))
+	reader, err := getGzipReader(gzipData)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create gzip reader: %w", err)
 	}
-	defer reader.Close()
+	defer reader.release()
 
-	payload := bytes.NewBuffer(make([]byte, 0, 0xffff))
+	// The last 4 bytes claim the size. A wrong one only costs another allocation.
+	size := binary.LittleEndian.Uint32(gzipData[len(gzipData)-4:])
+	payload := bytes.NewBuffer(make([]byte, 0, min(size, 0xffff)+bytes.MinRead))
 	if _, err := io.Copy(payload, reader); err != nil {
 		return nil, fmt.Errorf("failed to decompress: %w", err)
 	}
