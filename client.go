@@ -2,7 +2,6 @@ package go_i2cp
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -1443,7 +1442,8 @@ func (c *Client) msgSendMessageExpires(sess *Session, dest *Destination, protoco
 // compressPayload compresses the payload and adds protocol header information.
 func (c *Client) compressPayload(payload *Stream, protocol uint8, srcPort, destPort uint16) (*bytes.Buffer, error) {
 	out := &bytes.Buffer{}
-	compress := gzip.NewWriter(out)
+	compress := getGzipWriter(out)
+	defer compress.release()
 	if _, err := compress.Write(payload.Bytes()); err != nil {
 		return nil, fmt.Errorf("failed to compress payload: %w", err)
 	}
